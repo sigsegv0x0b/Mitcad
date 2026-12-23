@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en-us">
+  <head>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+    <meta name="viewport" content="width=device-width, height=device-height, user-scalable=0"/>
+    <title>MitCad</title>
+    <link rel="icon" type="image/svg+xml" href="mitcad.svg">
+    <style>
+      :root { color-scheme: light; }
+      html, body {
+        padding: 0; margin: 0; overflow: hidden; height: 100%;
+        background: #eef1f5;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      }
+      #screen { width: 100%; height: 100%; display: block; }
+      #qtspinner {
+        position: fixed; inset: 0; margin: 0;
+        display: flex; align-items: center; justify-content: center;
+        background: radial-gradient(circle at 50% 32%, #ffffff 0%, #eef2f7 52%, #e2e8f0 100%);
+        z-index: 9999;
+      }
+      .mitcad-loading {
+        display: flex; flex-direction: column; align-items: center;
+        width: min(86vw, 420px); text-align: center;
+        padding: 36px 32px 30px;
+        border-radius: 24px;
+        background: rgba(255, 255, 255, 0.78);
+        border: 1px solid rgba(148, 163, 184, 0.28);
+        box-shadow: 0 24px 60px rgba(15, 23, 42, 0.14), 0 2px 8px rgba(15, 23, 42, 0.06);
+        backdrop-filter: blur(10px);
+        -webkit-backdrop-filter: blur(10px);
+      }
+      .mitcad-logo {
+        width: 104px; height: 104px; border-radius: 24px; display: block;
+        box-shadow: 0 12px 28px rgba(12, 21, 33, 0.22), 0 2px 6px rgba(12, 21, 33, 0.16);
+      }
+      .mitcad-title {
+        margin: 20px 0 2px; font-size: 30px; line-height: 1.1;
+        font-weight: 700; letter-spacing: -0.02em; color: #0f172a;
+      }
+      .mitcad-subtitle {
+        margin: 0; font-size: 13px; color: #64748b; letter-spacing: 0.01em;
+      }
+      .mitcad-progress {
+        width: 100%; height: 9px; margin-top: 26px; border-radius: 999px;
+        background: #dbe3ee; overflow: hidden; position: relative;
+      }
+      .mitcad-progress-fill {
+        height: 100%; width: 4%; border-radius: 999px;
+        background: linear-gradient(90deg, #2563eb, #60a5fa);
+        transition: width 160ms ease;
+      }
+      .mitcad-progress.indeterminate .mitcad-progress-fill {
+        width: 38% !important;
+        animation: mitcad-slide 1.25s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+      }
+      @keyframes mitcad-slide {
+        0% { transform: translateX(-110%); }
+        100% { transform: translateX(280%); }
+      }
+      #qtstatus {
+        margin-top: 12px; min-height: 20px; font-size: 13px;
+        color: #475569; font-variant-numeric: tabular-nums;
+      }
+      .mitcad-version {
+        margin-top: 18px; font-size: 11px; letter-spacing: 0.08em;
+        text-transform: uppercase; color: #94a3b8;
+      }
+      .mitcad-error {
+        margin-top: 12px; font-size: 12px; color: #b91c1c; white-space: pre-wrap;
+      }
+      noscript { color: #b91c1c; }
+    </style>
+  </head>
+  <body onload="init()">
+    <figure id="qtspinner">
+      <div class="mitcad-loading">
+        <img class="mitcad-logo" src="mitcad.svg" alt="MitCad">
+        <div class="mitcad-title">MitCad</div>
+        <div class="mitcad-subtitle">WebAssembly &middot; WebGL2</div>
+        <div id="mitcadProgress" class="mitcad-progress indeterminate" role="progressbar" aria-label="Loading MitCad" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div id="mitcadProgressFill" class="mitcad-progress-fill"></div>
+        </div>
+        <div id="qtstatus" role="status" aria-live="polite">Loading MitCad&hellip;</div>
+        <div class="mitcad-version">Version 0.95.0</div>
+        <noscript>JavaScript is disabled. Please enable JavaScript to use MitCad.</noscript>
+      </div>
+    </figure>
+    <div id="screen"></div>
+
+    <script type="text/javascript">
+      const spinner = document.querySelector('#qtspinner');
+      const screen = document.querySelector('#screen');
+      const status = document.querySelector('#qtstatus');
+      const progress = document.querySelector('#mitcadProgress');
+      const progressFill = document.querySelector('#mitcadProgressFill');
+
+      function formatMb(bytes) {
+        return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+      }
+      function setProgress(fraction, text) {
+        progress.classList.remove('indeterminate');
+        const percent = Math.max(2, Math.min(100, fraction * 100));
+        progressFill.style.width = percent + '%';
+        progress.setAttribute('aria-valuenow', String(Math.round(percent)));
+        if (text !== undefined) status.textContent = text;
+      }
+      function setIndeterminate(text) {
+        progress.classList.add('indeterminate');
+        if (text !== undefined) status.textContent = text;
+      }
+      function showScreen() {
+        spinner.style.display = 'none';
+        screen.style.display = 'block';
+        screen.style.position = 'default';
+      }
+      function waitForWindow() {
+        const started = Date.now();
+        const timer = setInterval(function() {
+          try {
+            const host = document.querySelector('#qt-shadow-container');
+            const root = host && host.shadowRoot;
+            const win = root && (root.querySelector('.qt-window') || root.querySelector('.qt-screen'));
+            if (win && win.getBoundingClientRect().width > 40) {
+              clearInterval(timer);
+              setProgress(1, 'Ready');
+              requestAnimationFrame(function() { requestAnimationFrame(showScreen); });
+            }
+          } catch (e) {}
+          if (Date.now() - started > 120000) {
+            clearInterval(timer);
+            showScreen();
+          }
+        }, 60);
+      }
+      function showFatal(text) {
+        spinner.style.display = 'flex';
+        screen.style.display = 'none';
+        progress.classList.remove('indeterminate');
+        progressFill.style.width = '0%';
+        status.innerHTML = '<span class="mitcad-error"></span>';
+        status.firstChild.textContent = text;
+      }
+
+      async function init() {
+        try {
+          setIndeterminate('Loading MitCad\u2026');
+          const instance = await qtLoad({
+            instantiateWasm: async function(imports, successCallback) {
+              try {
+                let wasmBytes;
+                const partFiles = Array.isArray(window.MITCAD_WASM_PARTS) ? window.MITCAD_WASM_PARTS : null;
+                if (partFiles && partFiles.length) {
+                  // Prebuilt sites that split the compressed wasm into parts small
+                  // enough for static hosting (for example GitHub Pages).
+                  const total = Number(window.MITCAD_WASM_PARTS_BYTES || 0);
+                  const chunks = [];
+                  let received = 0;
+                  for (const partFile of partFiles) {
+                    const partResponse = await fetch(partFile, { credentials: 'same-origin' });
+                    if (!partResponse.ok) {
+                      throw new Error('Could not load ' + partFile + ' (HTTP ' + partResponse.status + ')');
+                    }
+                    const partBytes = new Uint8Array(await partResponse.arrayBuffer());
+                    chunks.push(partBytes);
+                    received += partBytes.byteLength;
+                    if (total > 0) {
+                      const fraction = Math.min(received / total, 1);
+                      setProgress(fraction * 0.80,
+                        'Downloading engine\u2026 ' + formatMb(received) + ' / ' + formatMb(total) +
+                        ' (' + Math.round(fraction * 100) + '%)');
+                    } else {
+                      setIndeterminate('Downloading engine\u2026 ' + formatMb(received));
+                    }
+                  }
+                  const joined = new Uint8Array(received);
+                  let offset = 0;
+                  for (const chunk of chunks) {
+                    joined.set(chunk, offset);
+                    offset += chunk.length;
+                  }
+                  wasmBytes = joined;
+                  if (window.MITCAD_WASM_ENCODING === 'gzip') {
+                    setIndeterminate('Decompressing engine\u2026');
+                    const stream = new Blob([joined]).stream().pipeThrough(new DecompressionStream('gzip'));
+                    wasmBytes = new Uint8Array(await new Response(stream).arrayBuffer());
+                  }
+                } else {
+                  const response = await fetch('mitcad.wasm', { credentials: 'same-origin' });
+                  if (!response.ok) {
+                    throw new Error('Could not load mitcad.wasm (HTTP ' + response.status + ')');
+                  }
+                  // Content-Length, when the server compresses, is the compressed size,
+                  // while fetch delivers decoded bytes: only use it when uncompressed.
+                  const encoded = !!response.headers.get('Content-Encoding');
+                  const total = encoded ? 0 : Number(response.headers.get('Content-Length') || 0);
+                  const reader = response.body.getReader();
+                  const chunks = [];
+                  let received = 0;
+                  for (;;) {
+                    const part = await reader.read();
+                    if (part.done) break;
+                    chunks.push(part.value);
+                    received += part.value.byteLength;
+                    if (total > 0) {
+                      const fraction = Math.min(received / total, 1);
+                      setProgress(fraction * 0.80,
+                        'Downloading engine\u2026 ' + formatMb(received) + ' / ' + formatMb(total) +
+                        ' (' + Math.round(fraction * 100) + '%)');
+                    } else {
+                      setIndeterminate('Downloading engine\u2026 ' + formatMb(received));
+                    }
+                  }
+                  wasmBytes = new Uint8Array(received);
+                  let offset = 0;
+                  for (const chunk of chunks) {
+                    wasmBytes.set(chunk, offset);
+                    offset += chunk.length;
+                  }
+                }
+                setProgress(0.84, 'Preparing the modeling engine\u2026');
+                const module = await WebAssembly.compile(wasmBytes);
+                setProgress(0.93, 'Starting MitCad\u2026');
+                const instance = await WebAssembly.instantiate(module, imports);
+                successCallback(instance, module);
+              } catch (error) {
+                console.error(error);
+                showFatal('Could not load MitCad: ' + (error && error.message ? error.message : String(error)));
+                throw error;
+              }
+            },
+            qt: {
+              onLoaded: function() {
+                setProgress(0.96, 'Starting MitCad\u2026');
+                screen.style.display = 'block';
+                waitForWindow();
+              },
+              onExit: function(exitData) {
+                let text = 'MitCad stopped';
+                if (exitData && exitData.text !== undefined) {
+                  text += ' (' + exitData.text + ')';
+                } else if (exitData && exitData.code !== undefined) {
+                  text += ' (exit code ' + exitData.code + ')';
+                }
+                showFatal(text);
+              },
+              entryFunction: window.mitcad_entry,
+              containerElements: [screen]
+            }
+          });
+        } catch (error) {
+          console.error(error);
+          console.error(error && error.stack);
+          if (spinner.style.display !== 'none') {
+            showFatal('Could not start MitCad: ' + (error && error.message ? error.message : String(error)));
+          }
+        }
+      }
+    </script>
+    <script>
+      window.MITCAD_WASM_PARTS = ["mitcad.wasm.gz.part00", "mitcad.wasm.gz.part01", "mitcad.wasm.gz.part02"];
+      window.MITCAD_WASM_PARTS_BYTES = 91400878;
+      window.MITCAD_WASM_ENCODING = "gzip";
+    </script>
+    <script src="mitcad.js"></script>
+    <script type="text/javascript" src="qtloader.js"></script>
+  </body>
+</html>
