@@ -113,11 +113,15 @@ python3 tools/wasm/serve.py build/wasm/app 8443 0.0.0.0 cert.pem key.pem
 
 ## Prebuilt preview
 
-A prebuilt static site is attached to the
-[wasm preview release](https://github.com/sigsegv0x0b/Mitcad/releases/tag/v0.95.0-wasm-preview.1).
-Download and unzip it, then serve the folder with any static web server (it
-needs the `application/wasm` MIME type; `tools/wasm/serve.py` from this branch
-works out of the box):
+Run the prebuilt browser build directly at:
+
+**https://sigsegv0x0b.github.io/Mitcad/**
+
+The same build is attached to the
+[wasm preview release](https://github.com/sigsegv0x0b/Mitcad/releases/tag/v0.95.0-wasm-preview.1)
+as `mitcad-0.95.0-wasm-preview.zip`. Download and unzip it, then serve the
+folder with any static web server (it needs the `application/wasm` MIME type;
+`tools/wasm/serve.py` from this branch works out of the box):
 
 ```bash
 python3 tools/wasm/serve.py mitcad-web 8798

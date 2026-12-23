@@ -190,8 +190,9 @@ tools/wasm/build-wasm.sh
 python3 tools/wasm/serve.py build/wasm/app 8798
 ```
 
-Open `http://127.0.0.1:8798/mitcad.html` in a recent Chromium browser.  A
-prebuilt preview is attached to the [wasm preview
+Open `http://127.0.0.1:8798/mitcad.html` in a recent Chromium browser.  The
+prebuilt preview runs at <https://sigsegv0x0b.github.io/Mitcad/> and is also
+attached to the [wasm preview
 release](https://github.com/sigsegv0x0b/Mitcad/releases/tag/v0.95.0-wasm-preview.1);
 see [docs/wasm.md](docs/wasm.md) for details, browser/file-access notes and
 limitations.
