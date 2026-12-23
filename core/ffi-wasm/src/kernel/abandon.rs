@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: MIT
+//! Kernel calls given up by a Cancel or the time limit (mitcad#1917).
+//!
+//! A kernel call cannot be interrupted from outside, and some of OCCT's
+//! algorithms never look at their progress range (the fillet's and the
+//! chamfer's `Build`): a call that does not return held the recompute, and
+//! with it the application's Cancel, for good (a rounding whose corners meet
+//! in the middle of its edge, mitcad#1819). Such calls run on a thread of
+//! their own ([`abandonable`]) while the evaluation's thread waits for them,
+//! and are given up on a cancel or at the kernel's time limit. How is
+//! `mitcad_model::abandon` (with its tests there, mitcad#4444); here are
+//! what a call's thread needs of OCCT ([`Occt`]: the cancel scopes, OCCT's
+//! crash handlers, the import's worker stack) and the settings for C++.
+//!
+//! The calls run there (mitcad#1917, mitcad#1922), each one whose OCCT
+//! algorithm does not look at its progress range everywhere:
+//!
+//! - fillets and chamfers (`BRepFilletAPI_*::Build` ignore the range);
+//! - shells and offsets: Shell, Offset Face, Thicken, Offset Surface
+//!   (OCCT's offset looks at the range only between its steps);
+//! - sweeps: Sweep (solid, along guide surfaces, of a body face, and as a
+//!   surface), Pipe, Coil, Helix and Loft (solid and surface): OCCT's pipe
+//!   shell, pipe and loft (`BRepOffsetAPI_MakePipeShell`, `_MakePipe`,
+//!   `_ThruSections`) ignore the range, and our helical sweeps have none (a
+//!   pipe along a tight helix ran for minutes, mitcad#1788);
+//! - modelled threads (Thread, and a Hole's modelled thread): their grooves
+//!   are OCCT's pipe shell along the helix, and a cancel during the sweep
+//!   waited for the whole call, seconds on a loaded host (mitcad#2887);
+//! - healing: Delete Face (OCCT's defeaturing heals the body over the
+//!   faces; it ran 300 s without returning in a fillet's retry,
+//!   mitcad#1337) and a body built from its boundary (the IFC import's
+//!   breps, healed by OCCT's ShapeFix, which has no range; its repair of
+//!   intersecting wires once never returned, mitcad#495);
+//! - drawings' views: OCCT's hidden-line removal (`HLRBRep_Algo`,
+//!   `HLRBRep_PolyAlgo`) has no range, and a large view's ran for over a
+//!   minute (mitcad#1997);
+//! - tapered extrusions (`extrude_feature` and `extrude_face` when a side
+//!   leans): the profile offset in its plane where the leaned walls meet or
+//!   vanish (`BRepOffsetAPI_MakeOffset::Perform`), the draft and the sewing
+//!   of the leaned walls have no range, and a Cut's preview held its Cancel
+//!   for 20 minutes (mitcad#4673). They are given up on a cancel only
+//!   ([`abandonable_on_cancel`]), never at the time limit: a tapered outline
+//!   of hundreds of segments whose walls meet takes minutes, longer than
+//!   the limit, and still computes (mitcad#2881). Untapered ones run on the
+//!   evaluation's thread as before.
+//!
+//! Calls that go on past a cancel ([`continued_section`], mitcad#4163): the
+//! section of a body for the sketch's section snaps, read in the background
+//! and cancelled by the user's next edit. OCCT's face/face intersection
+//! (`IntTools_FaceFace::Perform`) takes no progress range, so one slow face
+//! held each edit for that face's whole time; the section now goes on on a
+//! thread of its own, over a detached copy of the body, and the next read
+//! of the same body and plane takes its result.
+
+use std::sync::Arc;
+
+use mitcad_model::abandon::{ContinuedCall, ContinuedCalls, ContinuedKey, KernelCalls};
+use mitcad_model::{KernelError, RecomputeMonitor, SectionCurve};
+
+use super::cancel;
+
+pub use mitcad_model::abandon::abandoned_kernel_calls;
+
+/// What a call's own thread needs of OCCT.
+#[derive(Clone, Copy)]
+struct Occt;
+
+impl KernelCalls for Occt {
+    type Progress = Arc<mitcad_import::Progress>;
+
+    fn current(&self) -> Option<cancel::Stopping> {
+        cancel::current()
+    }
+
+    fn start_thread(&self) {
+        crate::kernel::exchange::ffi::catch_occt_crashes();
+    }
+
+    fn interruptible(
+        &self,
+        monitor: &Arc<RecomputeMonitor>,
+        progress: Option<Self::Progress>,
+        call: &mut dyn FnMut(),
+    ) {
+        cancel::interruptible_with(monitor, progress, call);
+    }
+
+    fn stack_size(&self) -> usize {
+        mitcad_import::WORKER_STACK
+    }
+}
+
+/// Runs `call`, an OCCT call that may not return (the module lists them),
+/// so that the evaluation's thread can give it up
+/// (`mitcad_model::abandon::abandonable`): with the monitor of the
+/// [`cancel::interruptible`] it runs in, it fails as cancelled soon after
+/// a cancel; after the kernel's time limit it fails in words. Without a
+/// monitor and a limit it runs on this thread. `call` runs on a thread
+/// with the import's worker stack and OCCT's crash handlers, its geometry
+/// stopped by the monitor and by its being given up; a panic in it is its
+/// failure.
+pub fn abandonable<T: Send + 'static>(
+    call: impl FnOnce() -> Result<T, KernelError> + Send + 'static,
+) -> Result<T, KernelError> {
+    mitcad_model::abandon::abandonable(Occt, call)
+}
+
+/// As [`abandonable`], but given up on a cancel only, never at the
+/// kernel's time limit (`mitcad_model::abandon::abandonable_on_cancel`):
+/// for the tapered extrusions, whose valid runs take longer than the limit
+/// (mitcad#2881, mitcad#4673).
+pub fn abandonable_on_cancel<T: Send + 'static>(
+    call: impl FnOnce() -> Result<T, KernelError> + Send + 'static,
+) -> Result<T, KernelError> {
+    mitcad_model::abandon::abandonable_on_cancel(Occt, call)
+}
+
+/// The sections of bodies left running by sketch section reads that a
+/// cancel stopped, or returned and not taken yet, of every document (the
+/// keys' readers keep them apart).
+static SECTIONS: ContinuedCalls<Vec<SectionCurve>> = ContinuedCalls::new();
+
+/// Runs the section `prepare` makes (on this thread, over a detached copy
+/// of the body) so that it goes on past this thread's cancel
+/// (`mitcad_model::abandon::continued`), with the monitor of the
+/// [`cancel::interruptible`] it runs in: a cancel fails it as cancelled at
+/// once, and the next call with `key` takes the section's result. Without
+/// a monitor it runs on this thread.
+pub fn continued_section(
+    key: ContinuedKey,
+    prepare: impl FnOnce() -> Result<ContinuedCall<Vec<SectionCurve>>, KernelError>,
+) -> Result<Vec<SectionCurve>, KernelError> {
+    let monitor = cancel::current().map(|(monitor, _)| monitor);
+    mitcad_model::abandon::continued(Occt, &SECTIONS, key, monitor, prepare)
+}
+
+/// The settings for C++ (`mitcad_bridge/lib.h`), in seconds, 0 for none.
+pub mod bridge {
+    use std::time::Duration;
+
+    use mitcad_model::abandon;
+
+    /// Seconds of a setting from C++: none for 0, a negative or no number.
+    fn duration(seconds: f64) -> Option<Duration> {
+        (seconds.is_finite() && seconds > 0.0).then(|| Duration::from_secs_f64(seconds.min(1.0e9)))
+    }
+
+    pub fn kernel_time_limit() -> f64 {
+        abandon::kernel_time_limit().map_or(0.0, |l| l.as_secs_f64())
+    }
+
+    pub fn set_kernel_time_limit(seconds: f64) {
+        abandon::set_kernel_time_limit(duration(seconds));
+    }
+
+    pub fn set_test_kernel_hang(seconds: f64) {
+        abandon::set_test_hang(duration(seconds));
+    }
+}

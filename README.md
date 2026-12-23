@@ -173,6 +173,29 @@ keys, trackpad navigation) and the macOS release check:
 [macOS with the shared Qt UI](docs/macos-shared-qt.md). The AppKit frontend
 is paused and not built ([native macOS UI](docs/native-macos-ui.md)).
 
+### WebAssembly (browser)
+
+An experimental single-threaded WebAssembly build runs MitCad in the browser on
+WebGL2 (Qt for WebAssembly, OCCT 8.0.1, Emscripten and JSPI).  Requirements:
+Emscripten 5.0.5, Qt 6.12.0 `wasm_singlethread` and host Qt, Rust 1.99.0 with
+the `wasm32-unknown-emscripten` target, CMake, Ninja, and an unmodified OCCT
+8.0.1 source tree (patched by the build script).  From the repository root:
+
+```bash
+export EMSDK="$HOME/emsdk"
+export QT_WASM_DIR="$HOME/Qt/6.12.0/wasm_singlethread"
+export QT_HOST_PATH="$HOME/Qt/6.12.0/macos"
+export MITCAD_OCCT_SRC="/path/to/OCCT-8_0_1"
+tools/wasm/build-wasm.sh
+python3 tools/wasm/serve.py build/wasm/app 8798
+```
+
+Open `http://127.0.0.1:8798/mitcad.html` in a recent Chromium browser.  A
+prebuilt preview is attached to the [wasm preview
+release](https://github.com/sigsegv0x0b/Mitcad/releases/tag/v0.95.0-wasm-preview.1);
+see [docs/wasm.md](docs/wasm.md) for details, browser/file-access notes and
+limitations.
+
 ## Tests
 
 ```bash

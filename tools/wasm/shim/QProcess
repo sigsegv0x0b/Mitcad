@@ -1,0 +1,3 @@
+// WASM compatibility shim for <QProcess>: see QProcessShim.h.
+#pragma once
+#include "QProcessShim.h"
