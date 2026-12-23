@@ -608,6 +608,13 @@ bool MainWindow::saveConversationToModel(const QJsonObject& snapshot, QString* w
   QString path = QDir(folder).filePath(
       tr("%1 with conversation").arg(QFileInfo(m_filePath).completeBaseName()) + QLatin1Char('.') + suffix);
   for (;;) {
+#ifdef __EMSCRIPTEN__
+    path = dialogSaveFileName(this, tr("Save Conversation to Model"), path,
+                              tr("MitCad designs (*.%1)").arg(suffix));
+    if (path.isEmpty()) {
+      return false;
+    }
+#else
     QFileDialog dialog(this, tr("Save Conversation to Model"), QFileInfo(path).absolutePath(),
                        tr("MitCad designs (*.%1)").arg(suffix));
     prepareFileDialog(&dialog);
@@ -618,6 +625,7 @@ bool MainWindow::saveConversationToModel(const QJsonObject& snapshot, QString* w
       return false;
     }
     path = dialog.selectedFiles().constFirst();
+#endif
     if (find_project(rustStr(path.toUtf8())).empty()) {
       break;
     }

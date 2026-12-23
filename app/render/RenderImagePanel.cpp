@@ -324,7 +324,11 @@ RenderImagePanel::RenderImagePanel(DocumentHost& host, OcctViewer& viewer, QWidg
   batch->addRow(tr("Folder"), folderRow);
   connect(m_folder, &QLineEdit::editingFinished, this, [this] { setOutputFolder(m_folder->text().trimmed()); });
   connect(m_browseFolder, &QPushButton::clicked, this, [this] {
+#ifdef __EMSCRIPTEN__
+    const QString folder = dialogDirectory(this, tr("Folder for the Shots' Images"), outputFolder());
+#else
     const QString folder = QFileDialog::getExistingDirectory(this, tr("Folder for the Shots' Images"), outputFolder());
+#endif
     if (!folder.isEmpty()) {
       setOutputFolder(folder);
     }

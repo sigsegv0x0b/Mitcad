@@ -58,7 +58,13 @@
 
 #include <vector>
 
+#ifdef __EMSCRIPTEN__
+class QWidget;
+using PaintWatchView = QWidget;
+#else
 class QOpenGLWidget;
+using PaintWatchView = QOpenGLWidget;
+#endif
 class QWidget;
 class QWindow;
 
@@ -74,7 +80,7 @@ public:
   // `view`: the 3D view the window composes the widgets with; null where no
   // frame is presented through it (a headless test): a paint then counts as
   // presented.
-  explicit PaintWatch(QOpenGLWidget* view, QObject* parent = nullptr);
+  explicit PaintWatch(PaintWatchView* view, QObject* parent = nullptr);
   ~PaintWatch() override;
   PaintWatch(const PaintWatch&) = delete;
   PaintWatch& operator=(const PaintWatch&) = delete;
@@ -146,7 +152,7 @@ private:
   const QWidget* topWidget() const;
   QWindow* viewWindow() const;
 
-  QPointer<QOpenGLWidget> m_view;
+  QPointer<PaintWatchView> m_view;
   std::vector<Entry> m_entries;
   QString m_reason;
   bool m_armed = false;

@@ -29,7 +29,13 @@ ModelWorker::~ModelWorker() {
     m_stop = true;
   }
   m_changed.notify_all();
+#ifdef __EMSCRIPTEN__
+  if (isRunning()) {
+    wait();
+  }
+#else
   wait();
+#endif
 }
 
 void ModelWorker::post(std::function<void()> job) {

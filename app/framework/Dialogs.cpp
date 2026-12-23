@@ -31,6 +31,9 @@
 #ifdef MITCAD_MACOS_NATIVE_UI
 #include "../platform/NativeDialogs.hpp"
 #endif
+#ifdef __EMSCRIPTEN__
+#include "../platform/WasmFileBridge.hpp"
+#endif
 
 namespace mitcad {
 
@@ -388,14 +391,29 @@ QString firstOf(const QStringList& paths) { return paths.isEmpty() ? QString() :
 
 QString dialogOpenFileName(QWidget* parent, const QString& title, const QString& directory,
                            const QString& filter, QString* selectedFilter) {
+#ifdef __EMSCRIPTEN__
+  Q_UNUSED(parent);
+  Q_UNUSED(title);
+  Q_UNUSED(directory);
+  Q_UNUSED(selectedFilter);
+  return firstOf(wasmfiles::pickOpenFiles(filter, false));
+#else
   return firstOf(fileNamesDialog(parent, title, directory, filter, selectedFilter, QFileDialog::AcceptOpen,
                                  QFileDialog::ExistingFile));
+#endif
 }
 
 QStringList dialogOpenFileNames(QWidget* parent, const QString& title, const QString& directory,
                                 const QString& filter, QString* selectedFilter) {
+#ifdef __EMSCRIPTEN__
+  Q_UNUSED(parent);
+  Q_UNUSED(directory);
+  Q_UNUSED(selectedFilter);
+  const QStringList paths = wasmfiles::pickOpenFiles(filter, true);
+#else
   const QStringList paths = fileNamesDialog(parent, title, directory, filter, selectedFilter,
                                             QFileDialog::AcceptOpen, QFileDialog::ExistingFiles);
+#endif
   if (paths.size() > 1) {
     qDebug().noquote() << QStringLiteral("File dialog %1: %2 files chosen").arg(title).arg(paths.size());
   }
@@ -404,8 +422,18 @@ QStringList dialogOpenFileNames(QWidget* parent, const QString& title, const QSt
 
 QString dialogSaveFileName(QWidget* parent, const QString& title, const QString& directory,
                            const QString& filter, QString* selectedFilter) {
+#ifdef __EMSCRIPTEN__
+  Q_UNUSED(parent);
+  Q_UNUSED(selectedFilter);
+  QString name = QFileInfo(directory).fileName();
+  if (name.isEmpty()) {
+    name = title.isEmpty() ? QStringLiteral("Untitled") : title;
+  }
+  return wasmfiles::pickSaveFile(name, filter);
+#else
   return firstOf(fileNamesDialog(parent, title, directory, filter, selectedFilter, QFileDialog::AcceptSave,
                                  QFileDialog::AnyFile));
+#endif
 }
 
 QStringList dxfUnits(const QString& first) {
@@ -525,6 +553,14 @@ QString dialogSaveDxfVersion(QWidget* parent, const QString& title, const QStrin
 
 QString dialogChooseFile(QWidget* parent, const QString& title, const QString& directory, const QString& filter,
                          const QString& acceptLabel, const QString& rejectLabel) {
+#ifdef __EMSCRIPTEN__
+  Q_UNUSED(parent);
+  Q_UNUSED(title);
+  Q_UNUSED(directory);
+  Q_UNUSED(acceptLabel);
+  Q_UNUSED(rejectLabel);
+  return firstOf(wasmfiles::pickOpenFiles(filter, false));
+#else
   QFileDialog dialog(parent, title, directory, filter);
   prepareFileDialog(&dialog);
   dialog.setAcceptMode(QFileDialog::AcceptOpen);
@@ -544,9 +580,15 @@ QString dialogChooseFile(QWidget* parent, const QString& title, const QString& d
     files = dialog.selectedUrls();
   }
   return files.isEmpty() ? QString() : files.first().toLocalFile();
+#endif
 }
 
 QString dialogDirectory(QWidget* parent, const QString& title, const QString& directory) {
+#ifdef __EMSCRIPTEN__
+  Q_UNUSED(parent);
+  Q_UNUSED(directory);
+  return wasmfiles::pickDirectory(title);
+#else
   QFileDialog dialog(parent, title, directory);
   prepareFileDialog(&dialog);
   dialog.setFileMode(QFileDialog::Directory);
@@ -561,6 +603,7 @@ QString dialogDirectory(QWidget* parent, const QString& title, const QString& di
   }
 #endif
   return dialog.selectedFiles().value(0);
+#endif
 }
 
 QColor dialogColor(const QColor& initial, QWidget* parent, const QString& title,

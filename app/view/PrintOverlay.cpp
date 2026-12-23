@@ -326,12 +326,12 @@ private:
 
 // A picture as OCCT's pixels, top row first.
 occ::handle<Image_PixMap> pixelsOf(const QImage& image) {
-  const QImage straight = image.convertToFormat(QImage::Format_ARGB32);
+  // RGBA, not BGRA: WebGL 2 takes no GL_BGRA upload format.
+  const QImage straight = image.convertToFormat(QImage::Format_RGBA8888);
   occ::handle<Image_PixMap> pixels = new Image_PixMap();
-  pixels->InitZero(Image_Format_BGRA, static_cast<std::size_t>(straight.width()),
+  pixels->InitZero(Image_Format_RGBA, static_cast<std::size_t>(straight.width()),
                    static_cast<std::size_t>(straight.height()));
   pixels->SetTopDown(true);
-  // QImage's ARGB32 is B, G, R, A in memory on little-endian machines.
   for (int y = 0; y < straight.height(); ++y) {
     std::memcpy(pixels->ChangeRow(static_cast<std::size_t>(y)), straight.constScanLine(y),
                 static_cast<std::size_t>(straight.width()) * 4);
@@ -447,12 +447,12 @@ public:
   // The image (any format) and where in it, in pixels from its top left
   // corner, the presentation's origin lies.
   void setImage(const QImage& image, const QPoint& origin) {
-    const QImage straight = image.convertToFormat(QImage::Format_ARGB32);
+    // RGBA, not BGRA: WebGL 2 takes no GL_BGRA upload format.
+    const QImage straight = image.convertToFormat(QImage::Format_RGBA8888);
     occ::handle<Image_PixMap> pixels = new Image_PixMap();
-    pixels->InitZero(Image_Format_BGRA, static_cast<std::size_t>(straight.width()),
+    pixels->InitZero(Image_Format_RGBA, static_cast<std::size_t>(straight.width()),
                      static_cast<std::size_t>(straight.height()));
     pixels->SetTopDown(true);
-    // QImage's ARGB32 is B, G, R, A in memory on little-endian machines.
     for (int y = 0; y < straight.height(); ++y) {
       std::memcpy(pixels->ChangeRow(static_cast<std::size_t>(y)), straight.constScanLine(y),
                   static_cast<std::size_t>(straight.width()) * 4);

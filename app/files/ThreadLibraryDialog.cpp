@@ -26,6 +26,7 @@
 #include <QVBoxLayout>
 
 #include "../browser/DocumentHost.hpp"
+#include "../framework/Dialogs.hpp"
 #include "../framework/PanelTree.hpp"
 
 namespace mitcad {
@@ -585,10 +586,16 @@ void ThreadLibraryDialog::exportList() {
   if (!chosen.contains(QStringLiteral("list"))) {
     return;
   }
+#ifdef __EMSCRIPTEN__
+  const QString path = dialogSaveFileName(this, tr("Export List"),
+                                          chosen.value(QStringLiteral("list")).toString() + QStringLiteral(".json"),
+                                          tr("Thread lists (*.json)"));
+#else
   const QString path = QFileDialog::getSaveFileName(this, tr("Export List"),
                                                     chosen.value(QStringLiteral("list")).toString() +
                                                         QStringLiteral(".json"),
                                                     tr("Thread lists (*.json)"));
+#endif
   if (path.isEmpty()) {
     return;
   }
@@ -599,7 +606,11 @@ void ThreadLibraryDialog::exportList() {
 }
 
 void ThreadLibraryDialog::importList() {
+#ifdef __EMSCRIPTEN__
+  const QString path = dialogOpenFileName(this, tr("Import List"), QString(), tr("Thread lists (*.json)"));
+#else
   const QString path = QFileDialog::getOpenFileName(this, tr("Import List"), QString(), tr("Thread lists (*.json)"));
+#endif
   if (path.isEmpty()) {
     return;
   }

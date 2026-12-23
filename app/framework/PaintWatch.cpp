@@ -48,14 +48,18 @@ QString placeText(const QWidget* widget) {
 
 } // namespace
 
-PaintWatch::PaintWatch(QOpenGLWidget* view, QObject* parent) : QObject(parent), m_view(view) {
+PaintWatch::PaintWatch(PaintWatchView* view, QObject* parent) : QObject(parent), m_view(view) {
   m_check.setSingleShot(true);
   m_check.setInterval(kCheckMs);
   connect(&m_check, &QTimer::timeout, this, &PaintWatch::finish);
   if (view != nullptr) {
     // Emitted once the window has composed the view with the widgets and
     // flushed the frame (Qt's QOpenGLWidget).
+#ifdef __EMSCRIPTEN__
+    connect(view, SIGNAL(frameSwapped()), this, SIGNAL(framePresented()));
+#else
     connect(view, &QOpenGLWidget::frameSwapped, this, &PaintWatch::framePresented);
+#endif
   }
 }
 

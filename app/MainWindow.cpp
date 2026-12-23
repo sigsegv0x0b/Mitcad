@@ -13018,6 +13018,19 @@ bool MainWindow::saveAs() {
 }
 
 bool MainWindow::saveAsFile() {
+#ifdef __EMSCRIPTEN__
+  QString suggested = m_filePath.isEmpty() ? documentName() + QLatin1Char('.') + kFileSuffix : documentName();
+  if (QFileInfo(suggested).suffix().isEmpty()) {
+    suggested += QLatin1Char('.') + kFileSuffix;
+  }
+  const QString chosen = dialogSaveFileName(this, tr("Save As"), suggested,
+                                            tr("MitCad designs (*.%1)").arg(kFileSuffix));
+  if (chosen.isEmpty()) {
+    return false;
+  }
+  rememberDialogFolder(DialogGroup::Open, chosen);
+  return writeFile(chosen);
+#else
   QFileDialog dialog(this, tr("Save As"), dialogFolder(DialogGroup::Open),
                      tr("MitCad designs (*.%1)").arg(kFileSuffix));
   prepareFileDialog(&dialog);
@@ -13030,6 +13043,7 @@ bool MainWindow::saveAsFile() {
   }
   rememberDialogFolder(DialogGroup::Open, dialog.selectedFiles().constFirst());
   return writeFile(dialog.selectedFiles().constFirst());
+#endif
 }
 
 void MainWindow::noteSaveFailure(const QString& failure) {

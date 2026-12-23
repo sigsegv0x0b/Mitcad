@@ -331,7 +331,7 @@ bool TestDriver::runDocumentFrameStep(const QString& name, const QStringList& a,
     observation->document = document;
     observation->clock.start();
     observation->sampleCards();
-    observation->connection = connect(document->viewerWidget(), &QOpenGLWidget::frameSwapped, this,
+    observation->connection = connect(document->viewerWidget(), &OcctViewer::frameSwapped, this,
                                      [observation] { ++observation->frames; });
     whenReady([observation, seconds] {
       observation->sampleCards();

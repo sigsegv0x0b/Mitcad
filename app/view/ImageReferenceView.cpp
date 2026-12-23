@@ -46,14 +46,15 @@ occ::handle<Graphic3d_Texture2D> imageTexture(const QImage& source, double opaci
   if (std::max(image.width(), image.height()) > kMaxTexture) {
     image = image.scaled(kMaxTexture, kMaxTexture, Qt::KeepAspectRatio, Qt::SmoothTransformation);
   }
-  const QImage straight = image.convertToFormat(QImage::Format_ARGB32);
+  // RGBA, not BGRA: WebGL 2 takes no GL_BGRA upload format (ES has no core
+  // BGR format either).
+  const QImage straight = image.convertToFormat(QImage::Format_RGBA8888);
   occ::handle<Image_PixMap> pixels = new Image_PixMap();
-  pixels->InitZero(Image_Format_BGRA, static_cast<std::size_t>(straight.width()),
+  pixels->InitZero(Image_Format_RGBA, static_cast<std::size_t>(straight.width()),
                    static_cast<std::size_t>(straight.height()));
   pixels->SetTopDown(true);
   const double alpha = std::clamp(opacity, 0.0, 1.0);
   for (int y = 0; y < straight.height(); ++y) {
-    // QImage's ARGB32 is B, G, R, A in memory on little-endian machines.
     auto* row = static_cast<unsigned char*>(pixels->ChangeRow(static_cast<std::size_t>(y)));
     std::memcpy(row, straight.constScanLine(y), static_cast<std::size_t>(straight.width()) * 4);
     for (int x = 0; x < straight.width(); ++x) {

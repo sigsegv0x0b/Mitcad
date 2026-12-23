@@ -614,7 +614,13 @@ public:
   void whenIdle(QObject* context, std::function<void()> call) override;
   bool modelReadsWithoutWaiting() const override { return !m_documentSession->busy(); }
   bool lastCancelled() const override { return m_lastCancelled; }
-  bool asynchronousPreviews() const override { return true; }
+  bool asynchronousPreviews() const override {
+#ifdef __EMSCRIPTEN__
+    return false; // single-threaded WebAssembly: previews run on the UI thread
+#else
+    return true;
+#endif
+  }
   bool modelPreviewAsync(const QByteArray& request, const QString& name, QObject* context,
                          AsyncCompletion completion) override;
   bool modelRuntimeCommandAsync(const QJsonObject& request, QObject* context, AsyncCompletion completion) override;

@@ -977,6 +977,13 @@ void MainWindow::saveVersionCopy(QWidget* parent, const QString& file, const Fil
     chosen = picked->other ? QString() : picked->path;
   }
   if (chosen.isEmpty()) {
+#ifdef __EMSCRIPTEN__
+    chosen = dialogSaveFileName(parent, tr("Save Copy As"), suggested, tr("MitCad designs (*.mitcad)"));
+    if (chosen.isEmpty()) {
+      qInfo().noquote() << QStringLiteral("Save Copy As cancelled");
+      return;
+    }
+#else
     // Always the design's own folder: no remembered one (mitcad#498).
     QFileDialog dialog(parent, tr("Save Copy As"), dialogStartFolder(DialogGroup::SaveCopy, info.absolutePath()),
                        tr("MitCad designs (*.mitcad)"));
@@ -989,6 +996,7 @@ void MainWindow::saveVersionCopy(QWidget* parent, const QString& file, const Fil
       return;
     }
     chosen = dialog.selectedFiles().constFirst();
+#endif
   }
   const QString target = QFileInfo(chosen).absoluteFilePath();
   const QString name = info.fileName();

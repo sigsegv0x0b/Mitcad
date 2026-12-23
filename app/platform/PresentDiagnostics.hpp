@@ -145,6 +145,10 @@ void checkScreen(QWidget* topLevel, const QString& reason);
 
 inline QStringList startLines() { return {}; }
 inline void watchWindow(QWidget*, QOpenGLWidget*) {}
+#ifdef __EMSCRIPTEN__
+// The WebAssembly view is a QWidget (no QOpenGLWidget).
+inline void watchWindow(QWidget*, QWidget*) {}
+#endif
 inline void checkScreen(QWidget*, const QString&) {}
 
 #endif

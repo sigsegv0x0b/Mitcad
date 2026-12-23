@@ -24,7 +24,12 @@
 #include <QMargins>
 #include <QMetaObject>
 #include <QOpenGLContext>
+#ifdef __EMSCRIPTEN__
+#include <QWidget>
+#include <Wasm_Window.hxx>
+#else
 #include <QOpenGLWidget>
+#endif
 #include <QPoint>
 #include <QPointF>
 #include <QPointer>
@@ -115,6 +120,8 @@
 class OpenGl_Context;
 class QNativeGestureEvent;
 class QOpenGLContext;
+class QPaintEvent;
+class QResizeEvent;
 class QPainter;
 class QPointingDevice;
 class QSurface;
@@ -534,8 +541,19 @@ struct CameraState {
 // The orientation cube (upper right) turns the view when its faces, edges
 // and corners are clicked and orbits when it is dragged; the house above
 // it goes home, a right click on it opens the owner's cube menu.
+#ifdef __EMSCRIPTEN__
+class OcctViewer : public QWidget, public AIS_ViewController {
+#else
 class OcctViewer : public QOpenGLWidget, public AIS_ViewController {
+#endif
   Q_OBJECT
+
+#ifdef __EMSCRIPTEN__
+signals:
+  // Emitted when a frame has been drawn (the WebAssembly view has no
+  // QOpenGLWidget to emit it).
+  void frameSwapped();
+#endif
 
 public:
   // How a command preview's tool body is drawn.
@@ -560,6 +578,15 @@ public:
   explicit OcctViewer(QWidget* parent = nullptr);
   ~OcctViewer() override;
   void setVisible(bool visible) override;
+#ifdef __EMSCRIPTEN__
+  // WebAssembly: OCCT draws in its own WebGL2 context on a hidden canvas and
+  // the frame is read back into this widget.
+  QOpenGLContext* context() const { return nullptr; }
+  bool isValid() const { return true; }
+  void makeCurrent();
+  void doneCurrent() {}
+  unsigned defaultFramebufferObject() const { return 0; }
+#endif
 
   // Display settings (U5).
   void setVisualStyle(VisualStyle style);
@@ -2655,9 +2682,17 @@ protected:
   // A modal dialog that opens meanwhile (a long computation's progress, P7)
   // takes the release of a button held down: the view lets go of it then.
   bool event(QEvent* event) override;
+#ifdef __EMSCRIPTEN__
+  void initializeGL();
+  void paintGL();
+  void resizeGL(int width, int height);
+  void paintEvent(QPaintEvent* event) override;
+  void resizeEvent(QResizeEvent* event) override;
+#else
   void initializeGL() override;
   void paintGL() override;
   void resizeGL(int width, int height) override;
+#endif
   void mousePressEvent(QMouseEvent* event) override;
   void mouseReleaseEvent(QMouseEvent* event) override;
   void mouseMoveEvent(QMouseEvent* event) override;
@@ -4159,6 +4194,12 @@ private:
   // Qt's framebuffer or viewport changes; each new pair of sizes is logged
   // once.
   void fitQtViewport();
+#ifdef __EMSCRIPTEN__
+  void wasmAttachGl();
+  void wasmRenderFrame();
+  occ::handle<Wasm_Window> m_wasmWindow;
+  QImage m_wasmFrame;
+#endif
   struct ViewportFit {
     int framebuffer = -1; // Qt's framebuffer object the sizes were read for
     QSize viewport;       // Qt's viewport then

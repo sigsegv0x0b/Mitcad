@@ -494,6 +494,15 @@ bool BodyStencilFrame::copyDepth(const occ::handle<OpenGl_Context>& gl, DepthCop
   }
   GLint samples = 0;
   f->glGetIntegerv(GL_SAMPLES, &samples);
+#ifdef __EMSCRIPTEN__
+  // WebGL 2 forbids blitting depth between multisampled framebuffers, so a
+  // depth copy of the MSAA view target fails (INVALID_OPERATION): use the
+  // faces' offset fallback for the edges, as when a driver cannot copy.
+  if (samples > 0) {
+    why = QStringLiteral("the depth buffer could not be copied");
+    return false;
+  }
+#endif
   if (!back) {
     if (format.internal == copy.failedFormat) {
       why = QStringLiteral("the depth buffer could not be copied");

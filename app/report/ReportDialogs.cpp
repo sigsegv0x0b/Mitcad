@@ -47,6 +47,7 @@
 #include <QtLogging>
 
 #include "framework/FitToScreen.hpp"
+#include "framework/Dialogs.hpp"
 #include "framework/GlassCard.hpp"
 #include "framework/Icons.hpp"
 #include "framework/NoticeLevel.hpp"
@@ -1563,7 +1564,13 @@ Feedback FeedbackDialog::feedback() const {
   return feedback;
 }
 
-void FeedbackDialog::pickFiles() { addFiles(QFileDialog::getOpenFileNames(this, tr("Add Files to the Report"))); }
+void FeedbackDialog::pickFiles() {
+#ifdef __EMSCRIPTEN__
+  addFiles(dialogOpenFileNames(this, tr("Add Files to the Report")));
+#else
+  addFiles(QFileDialog::getOpenFileNames(this, tr("Add Files to the Report")));
+#endif
+}
 
 void FeedbackDialog::addFiles(const QStringList& picked) {
   for (const QString& file : picked) {

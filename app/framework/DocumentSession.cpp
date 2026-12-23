@@ -45,9 +45,19 @@ const QString& backgroundLabel() {
 
 // MITCAD_BACKGROUND_EVALUATION=0 turns the background evaluation off
 // (mitcad#1267); computing inline (MITCAD_COMPUTE_INLINE) does too.
+// The single-threaded WebAssembly build has no worker threads: its model jobs
+// run on the UI thread, as MITCAD_COMPUTE_INLINE does, and wait for nothing.
+bool computeInlineHere() {
+#ifdef __EMSCRIPTEN__
+  return true;
+#else
+  return computeInline();
+#endif
+}
+
 bool backgroundEvaluationEnabled() {
   static const bool enabled = qEnvironmentVariable("MITCAD_BACKGROUND_EVALUATION") != QLatin1String("0");
-  return enabled && !computeInline();
+  return enabled && !computeInlineHere();
 }
 
 // Sessions belong to the application thread; models in flight stay on
@@ -220,11 +230,15 @@ DocumentSession::DocumentSession(bool demo, QObject* parent)
       qInfo().noquote() << line;
     }
   });
+#ifndef __EMSCRIPTEN__
+  // The single-threaded WebAssembly build runs jobs on the UI thread
+  // (computeInlineHere); it starts no model worker thread.
   QString startupError;
   if (!m_worker->ensureStarted(startupError)) {
     m_state.lastError = startupError;
     qWarning().noquote() << startupError;
   }
+#endif
   // The background evaluation's thread (mitcad#1267), started with its
   // first run at the lowest priority, so that it takes only what the
   // processors have left.
@@ -356,7 +370,7 @@ bool DocumentSession::runJob(const QString& label, const QString& stage, const J
     throw ModelBusy();
   }
   QString startupError;
-  if (!computeInline() && !m_worker->ensureStarted(startupError)) {
+  if (!computeInlineHere() && !m_worker->ensureStarted(startupError)) {
     m_state.lastError = startupError;
     notifyChanged();
     throw std::runtime_error(startupError.toStdString());
@@ -392,7 +406,7 @@ bool DocumentSession::runJob(const QString& label, const QString& stage, const J
   const auto posted = std::chrono::steady_clock::now();
   std::chrono::steady_clock::duration workerQueued{};
   std::chrono::steady_clock::duration workerWork{};
-  if (computeInline()) {
+  if (computeInlineHere()) {
     try {
       job(state);
     } catch (...) {
@@ -598,6 +612,7 @@ QJsonObject DocumentSession::command(const QJsonObject& request) {
     // shapes only, never the document: from here until the read is taken
     // below, only that thread uses the document. Left unread (empty) when
     // the model refuses it.
+#ifndef __EMSCRIPTEN__
     std::future<std::string> reading;
     if (!profilesJson.isEmpty()) {
       const Document* reader = &document;
@@ -609,14 +624,25 @@ QJsonObject DocumentSession::command(const QJsonObject& request) {
         }
       });
     }
+#endif
     if (display) {
       meshing = meshForDisplay(shown, job, DisplayTier::Final, before);
       // Their edge copies too, off the window's thread (mitcad#5609).
       prepareEdgeCopies(shown, job, meshing);
     }
+#ifdef __EMSCRIPTEN__
+    // Single-threaded WebAssembly: no async reader thread; read after the meshing.
+    if (!profilesJson.isEmpty()) {
+      try {
+        profilesAnswer = std::string(document.query(rustStr(profilesJson)));
+      } catch (const std::exception&) {
+      }
+    }
+#else
     if (reading.valid()) {
       profilesAnswer = reading.get();
     }
+#endif
   }, JobLog::WhenSlow);
   if (!done) {
     throw ComputationCancelled();
@@ -708,7 +734,7 @@ bool DocumentSession::runtimeCommandAsync(const QJsonObject& request, QObject* c
   if (readsGiveWay()) {
     yieldBackgroundJob(); // the selection card's reads (mitcad#4944)
   }
-  if (busy() || computeInline() || BusyTurns::turning()) {
+  if (busy() || computeInlineHere() || BusyTurns::turning()) {
     return false;
   }
   QString startupError;
@@ -1015,6 +1041,27 @@ bool DocumentSession::startAsync(const QString& label, const QString& stage, Job
   if (BusyTurns::turning() || (busy() && !yieldRuntimeJob())) {
     return false; // as runJob (mitcad#5372)
   }
+#ifdef __EMSCRIPTEN__
+  // The single-threaded WebAssembly build has no worker thread: run the job
+  // on the UI thread now (computeInlineHere), complete synchronously, as a
+  // host that reads at once does (SketchController::readOutOfPlaneLater).
+  const QPointer<QObject> alive(context);
+  try {
+    if (!runJob(label, stage, job, JobLog::Always)) {
+      result->cancelled = true;
+    }
+  } catch (const std::exception& error) {
+    result->error = errorText(error);
+  } catch (...) {
+    result->error = tr("An unknown computation error occurred.");
+  }
+  m_state.lastCancelled = result->cancelled;
+  m_state.lastError = result->error;
+  if (alive && completion) {
+    completion(*result);
+  }
+  return true;
+#else
   QString startupError;
   if (!m_worker->ensureStarted(startupError)) {
     result->error = startupError;
@@ -1070,6 +1117,7 @@ bool DocumentSession::startAsync(const QString& label, const QString& stage, Job
   emit busyChanged(true);
   emit jobStarted(label, stage);
   return true;
+#endif
 }
 
 void DocumentSession::completeAsync() {

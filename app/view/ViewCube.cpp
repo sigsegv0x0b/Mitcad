@@ -274,14 +274,15 @@ QImage faceImage(const QString& label, bool dark, CubeStyle style, int labelHeig
 
 // An OCCT texture of the image, mipmapped, modulated by the lighting.
 occ::handle<Graphic3d_Texture2D> textureOf(const QImage& image) {
-  const QImage argb = image.convertToFormat(QImage::Format_ARGB32);
+  // RGBA, not BGRA: WebGL 2 (the WebAssembly build's only backend) takes no
+  // GL_BGRA upload format, and BGRA is not a core ES format.
+  const QImage rgba = image.convertToFormat(QImage::Format_RGBA8888);
   occ::handle<Image_PixMap> pixels = new Image_PixMap();
-  pixels->InitZero(Image_Format_BGRA, static_cast<std::size_t>(argb.width()),
-                   static_cast<std::size_t>(argb.height()));
-  // QImage's ARGB32 is B, G, R, A in memory on little-endian machines.
-  for (int y = 0; y < argb.height(); ++y) {
-    std::memcpy(pixels->ChangeRow(static_cast<std::size_t>(y)), argb.constScanLine(y),
-                static_cast<std::size_t>(argb.width()) * 4);
+  pixels->InitZero(Image_Format_RGBA, static_cast<std::size_t>(rgba.width()),
+                   static_cast<std::size_t>(rgba.height()));
+  for (int y = 0; y < rgba.height(); ++y) {
+    std::memcpy(pixels->ChangeRow(static_cast<std::size_t>(y)), rgba.constScanLine(y),
+                static_cast<std::size_t>(rgba.width()) * 4);
   }
   occ::handle<Graphic3d_Texture2D> texture = new Graphic3d_Texture2D(pixels);
   texture->SetMipmapsGeneration(true);

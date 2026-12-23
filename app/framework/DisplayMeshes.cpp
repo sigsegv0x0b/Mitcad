@@ -64,6 +64,10 @@ private:
 // MITCAD_MESH_DURING_RECOMPUTE=0 (or off): opens mesh after the recompute
 // only (mitcad#881).
 bool meshDuringRecompute() {
+#ifdef __EMSCRIPTEN__
+  // The single-threaded WebAssembly build has no worker threads.
+  return false;
+#endif
   const QByteArray given = qgetenv("MITCAD_MESH_DURING_RECOMPUTE");
   return given != "0" && given != "off";
 }
@@ -875,6 +879,36 @@ std::size_t DisplayMeshWrites::queue(rust::Box<DisplayMeshWrite> write, std::vec
   if (count == 0) {
     return 0;
   }
+#ifdef __EMSCRIPTEN__
+  // Single-threaded WebAssembly: write the bodies here rather than on a
+  // worker thread.
+  batch->clock.start();
+  for (Body& body : batch->bodies) {
+    qint64 bytes = 0;
+    QString error;
+    try {
+      std::string data = io::triangulation_bytes(*body.triangulations);
+      body.triangulations.reset();
+      bytes = static_cast<qint64>(batch->write->write_body(
+          rust::Str(body.uid),
+          rust::Slice<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(data.data()), data.size())));
+    } catch (const Standard_Failure& failure) {
+      error = QStringLiteral("%1: %2").arg(QString::fromStdString(body.uid), QString::fromUtf8(failure.what()));
+    } catch (const std::exception& failure) {
+      error = QString::fromUtf8(failure.what());
+    }
+    if (error.isEmpty()) {
+      ++batch->report.stored;
+      batch->report.bytes += bytes;
+    } else {
+      batch->report.errors.append(error);
+    }
+    batch->next = batch->next + 1;
+  }
+  batch->report.milliseconds = batch->clock.isValid() ? batch->clock.elapsed() : 0;
+  finish(*batch);
+  return count;
+#else
   {
     const std::lock_guard<std::mutex> lock(m_mutex);
     m_batches.push_back(std::move(batch));
@@ -884,6 +918,7 @@ std::size_t DisplayMeshWrites::queue(rust::Box<DisplayMeshWrite> write, std::vec
   }
   m_changed.notify_all();
   return count;
+#endif
 }
 
 qint64 DisplayMeshWrites::wait(const QString& label) {

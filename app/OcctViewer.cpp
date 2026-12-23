@@ -111,6 +111,19 @@
 #include <QOpenGLContext>
 #include <QOpenGLExtraFunctions>
 #include <QOpenGLFunctions>
+#include <QWidget>
+#ifdef __EMSCRIPTEN__
+#include <QPaintEvent>
+#include <QResizeEvent>
+#include <Graphic3d_BufferType.hxx>
+#include <Font_FontMgr.hxx>
+#include <Image_PixMap.hxx>
+#include <Wasm_Window.hxx>
+#include <emscripten.h>
+#define MITCAD_VIEWER_BASE QWidget
+#else
+#define MITCAD_VIEWER_BASE QOpenGLWidget
+#endif
 #include <QPainter>
 #include <QElapsedTimer>
 #include <QPointer>
@@ -2460,7 +2473,13 @@ int nextViewNumber() {
 
 } // namespace
 
-OcctViewer::OcctViewer(QWidget* parent) : QOpenGLWidget(parent) {
+OcctViewer::OcctViewer(QWidget* parent) : MITCAD_VIEWER_BASE(parent) {
+#ifdef __EMSCRIPTEN__
+  // The browser sandbox has no system fonts: OCCT's text renderer falls back
+  // to its embedded DejaVu font, so silence the failed system-font lookup
+  // (otherwise logged as "Font_FontMgr, error: unable to find any font!").
+  Font_FontMgr::GetInstance()->SetPrintErrors(false);
+#endif
   m_viewNumber = nextViewNumber();
   if (headlessUiTest()) {
     QSizePolicy policy = sizePolicy();
@@ -3231,6 +3250,7 @@ OcctViewer::OcctViewer(QWidget* parent) : QOpenGLWidget(parent) {
     // it until Qt presented it: "Timing frame swap: 1698.28 ms, 1650.10 ms
     // before its drawing began, drawn in 40.08 ms, presented 8.10 ms
     // after".
+#ifndef __EMSCRIPTEN__
     connect(this, &QOpenGLWidget::frameSwapped, this, [this, clock = QElapsedTimer(), last = qint64(-1)]() mutable {
       const qint64 now = frameClockNs();
       if (clock.isValid()) {
@@ -3270,6 +3290,7 @@ OcctViewer::OcctViewer(QWidget* parent) : QOpenGLWidget(parent) {
                                 .arg(pointer.drawnMoves);
       pointer.drawnSince.invalidate();
     });
+#endif
   }
   m_view->SetBgGradientColors(Quantity_Color(0.93, 0.94, 0.96, Quantity_TOC_RGB),
                               Quantity_Color(0.74, 0.77, 0.82, Quantity_TOC_RGB),
@@ -3309,14 +3330,18 @@ OcctViewer::OcctViewer(QWidget* parent) : QOpenGLWidget(parent) {
   // what follows the view (mitcad#3453).
   setTabOrder(this, m_homeButton);
   setTabOrder(m_homeButton, m_cubeHandle);
+#ifndef __EMSCRIPTEN__
   setUpdateBehavior(QOpenGLWidget::NoPartialUpdate);
+#endif
   // Shift widens a selection scope's clicks wherever the keyboard is
   // (eventFilter, mitcad#217).
   if (QCoreApplication::instance() != nullptr) {
     QCoreApplication::instance()->installEventFilter(this);
   }
 
+#ifndef __EMSCRIPTEN__
   setFormat(viewportSurfaceFormat());
+#endif
   // Told when another view lets go of its context (mitcad#5171).
   liveViews().push_back(this);
 }
@@ -3416,6 +3441,9 @@ OcctViewer::~OcctViewer() {
     m_view->Remove();
     m_view.Nullify();
     m_viewer.Nullify();
+#ifdef __EMSCRIPTEN__
+    m_wasmWindow.Nullify();
+#endif
   }
   // Said for each view that goes (mitcad#5171): a report's log shows which
   // view a later broken frame followed.
@@ -9674,7 +9702,7 @@ bool OcctViewer::eventFilter(QObject* watched, QEvent* event) {
     m_shiftReleaseDeferred = false;
     setShiftHeld(false, false); // the release goes to another application
   }
-  return QOpenGLWidget::eventFilter(watched, event);
+  return MITCAD_VIEWER_BASE::eventFilter(watched, event);
 }
 
 void OcctViewer::setHoverColor(const QColor& color) {
@@ -12593,7 +12621,18 @@ QImage OcctViewer::grabFramebuffer() {
   if (m_glLostForGood) {
     return QImage();
   }
+#ifdef __EMSCRIPTEN__
+  if (!m_glAttached) {
+    initializeGL();
+  }
+  if (m_glAttached) {
+    paintView();
+    return m_wasmFrame;
+  }
+  return QImage();
+#else
   return QOpenGLWidget::grabFramebuffer();
+#endif
 }
 
 QImage OcctViewer::grabWithoutPreviews() {
@@ -15977,7 +16016,7 @@ void OcctViewer::setDocumentVisible(bool visible) {
 void OcctViewer::setVisible(bool visible) {
   // An offscreen Qt plugin cannot compose QOpenGLWidget textures. Keep
   // the CPU scene/model alive for controls, but never expose its surface.
-  QOpenGLWidget::setVisible(visible && !headlessUiTest());
+  MITCAD_VIEWER_BASE::setVisible(visible && !headlessUiTest());
 }
 
 void OcctViewer::requestFrame() {
@@ -16089,6 +16128,10 @@ QString wglCurrentProblem(QOpenGLContext* qt) {
 } // namespace
 
 void OcctViewer::initializeGL() {
+#ifdef __EMSCRIPTEN__
+  wasmAttachGl();
+  return;
+#endif
   if (diagNoViewGl()) {
     // A diagnosis of the window's presentation (mitcad#2874): Qt composes
     // the window without OCCT ever using the view's context.
@@ -17106,7 +17149,9 @@ void OcctViewer::logHeadlessViewArea() {
 }
 
 void OcctViewer::resizeGL(int width, int height) {
+#ifndef __EMSCRIPTEN__
   QOpenGLWidget::resizeGL(width, height);
+#endif
   applyDevicePixelRatio(); // a move to another screen resizes the view
   logViewArea();
   if (!m_cubePlace.isDefault() || m_cubeMove) {
@@ -17212,6 +17257,9 @@ Aspect_Drawable OcctViewer::occtDrawable() {
   // stacks above its siblings; the top-level window's view is already native,
   // does not change the layout and stays the same while the widget lives.
   return static_cast<Aspect_Drawable>(window()->winId());
+#elif defined(__EMSCRIPTEN__)
+  // The WebAssembly view draws into its own hidden canvas (Wasm_Window).
+  return 0;
 #elif defined(MITCAD_OCCT_EGL)
   // OCCT on EGL (mitcad#2031) takes the surface current with Qt's context:
   // Qt's offscreen pbuffer, or none (surfaceless). Another surface than
@@ -17356,6 +17404,23 @@ void OcctViewer::takeViewEglFrame() {
 #endif
 
 void OcctViewer::paintGL() {
+#ifdef __EMSCRIPTEN__
+  if (m_glLostForGood) {
+    return;
+  }
+  if (!m_glAttached) {
+    initializeGL();
+  }
+  if (!m_glAttached) {
+    return;
+  }
+  paintView();
+  if (!m_wasmFrame.isNull()) {
+    QPainter painter(this);
+    painter.drawImage(QPointF(0.0, 0.0), m_wasmFrame);
+  }
+  return;
+#endif
   // After a graphics reset the view could not recover from (mitcad#5587):
   // nothing is drawn, and the view's own EGL context is not made current
   // either.
@@ -17581,6 +17646,13 @@ void OcctViewer::paintView() {
 
   const occ::handle<OpenGl_Context> glContext = glContextOf(m_view);
   logGlBinding("before paint", this, glContext);
+#ifdef __EMSCRIPTEN__
+  // The view's own WebGL2 context (hidden canvas): make it current.
+  if (!glContext.IsNull()) {
+    glContext->MakeCurrent();
+    glContext->ShaderManager()->SetContext(glContext.get());
+  }
+#else
   // Qt has made the native context current. Synchronize OCCT's shared
   // shader manager with the wrapper that owns this view, as OCCT's context
   // activation does; native-context identity alone does not set that owner.
@@ -17612,6 +17684,18 @@ void OcctViewer::paintView() {
   NCollection_Vec2<int> oldSize;
   window->Size(oldSize.x(), oldSize.y());
   const NCollection_Vec2<int> newSize = framebuffer->GetVPSize();
+#endif
+#ifdef __EMSCRIPTEN__
+  const qreal wasmRatio = devicePixelRatioF();
+  const NCollection_Vec2<int> newSize(std::max(1, qRound(width() * wasmRatio)),
+                                      std::max(1, qRound(height() * wasmRatio)));
+  NCollection_Vec2<int> oldSize(0, 0);
+  if (!m_wasmWindow.IsNull()) {
+    int ow = 0, oh = 0;
+    m_wasmWindow->Size(ow, oh);
+    oldSize = NCollection_Vec2<int>(ow, oh);
+  }
+#endif
   if (timingLogged()) {
     timing.setDetail(QStringLiteral("configured-msaa=%1; ray-aa=%2; scale=%3; backing=%4x%5; gpu-sync=%6")
                          .arg(m_view->RenderingParams().NbMsaaSamples)
@@ -17668,6 +17752,12 @@ void OcctViewer::paintView() {
       }
       m_liveResizeTimer->start();
     }
+#ifdef __EMSCRIPTEN__
+    if (!m_wasmWindow.IsNull()) {
+      m_wasmWindow->SetSizeBacking(newSize);
+    }
+    m_view->MustBeResized();
+#else
     window->SetSize(newSize.x(), newSize.y());
     m_view->MustBeResized();
 #ifdef MITCAD_OCCT_EGL
@@ -17685,6 +17775,7 @@ void OcctViewer::paintView() {
       reportGlFailure(QStringLiteral("OCCT could not wrap Qt's framebuffer after a resize"));
       return;
     }
+#endif
 #endif
     if (oldSize.x() > 0 && oldSize.y() > 0 && shownHeight > 0.0 && std::isfinite(shownHeight)) {
       setVisibleHeight(*m_view->Camera(), shownHeight);
@@ -17847,6 +17938,7 @@ void OcctViewer::paintView() {
   }
   // Optional diagnostic fence: include completion of this context's GPU
   // work in paint duration, excluding Qt composition and presentation.
+#ifndef __EMSCRIPTEN__
   if (timingLogged() && qEnvironmentVariableIntValue("MITCAD_VIEWPORT_SYNC") != 0) {
 #ifdef MITCAD_OCCT_EGL
     if (ownContext) {
@@ -17858,6 +17950,13 @@ void OcctViewer::paintView() {
     context()->functions()->glFinish();
 #endif
   }
+#endif
+#ifdef __EMSCRIPTEN__
+  // Draw this frame into the readback image paintGL() paints (ToPixMap
+  // renders the view in its own WebGL2 context and reads it back).
+  wasmRenderFrame();
+  emit frameSwapped();
+#endif
 }
 
 void OcctViewer::updateNavigation() {
@@ -18446,7 +18545,7 @@ bool OcctViewer::event(QEvent* event) {
       return true;
     }
   }
-  const bool handled = QOpenGLWidget::event(event);
+  const bool handled = MITCAD_VIEWER_BASE::event(event);
   if (event->type() == QEvent::DevicePixelRatioChange) {
     applyDevicePixelRatio();
   } else if (event->type() == QEvent::ApplicationPaletteChange || event->type() == QEvent::PaletteChange) {
@@ -18480,7 +18579,7 @@ bool OcctViewer::ignoresClickWithoutGraphics(const QMouseEvent* event, const cha
 }
 
 void OcctViewer::mousePressEvent(QMouseEvent* event) {
-  QOpenGLWidget::mousePressEvent(event);
+  MITCAD_VIEWER_BASE::mousePressEvent(event);
   // A press ends a pointer move gesture where it got to (mitcad#2784): the
   // press is a click or a drag of its own, Shift + click a pick.
   endPointerMove();
@@ -19102,7 +19201,7 @@ void OcctViewer::endOccurrenceDrag(const QPointF& position, bool cancelled) {
 }
 
 void OcctViewer::mouseReleaseEvent(QMouseEvent* event) {
-  QOpenGLWidget::mouseReleaseEvent(event);
+  MITCAD_VIEWER_BASE::mouseReleaseEvent(event);
   if (ignoresClickWithoutGraphics(event, "release")) {
     return;
   }
@@ -19362,7 +19461,7 @@ void OcctViewer::mouseReleaseEvent(QMouseEvent* event) {
 }
 
 void OcctViewer::mouseMoveEvent(QMouseEvent* event) {
-  QOpenGLWidget::mouseMoveEvent(event);
+  MITCAD_VIEWER_BASE::mouseMoveEvent(event);
   m_pointerModifiers = event->modifiers();
   m_pointerOutside = false; // in the view again (mitcad#5160)
   // The pick list (mitcad#1703): a press that moves is a drag, not a hold;
@@ -19678,7 +19777,7 @@ void OcctViewer::wheelEvent(QWheelEvent* event) {
     }
     return;
   }
-  QOpenGLWidget::wheelEvent(event);
+  MITCAD_VIEWER_BASE::wheelEvent(event);
   stopTurntable(QStringLiteral("the wheel")); // the user navigates (mitcad#3249)
   closePickList(QStringLiteral("view moved")); // its items move (mitcad#1703)
   // A scroll ends a pointer move gesture (mitcad#2784): it is its own
@@ -20504,14 +20603,14 @@ void OcctViewer::keyPressEvent(QKeyEvent* event) {
   if (event->key() == Qt::Key_F4 && !event->isAutoRepeat()) {
     m_orbitKey = true;
   }
-  QOpenGLWidget::keyPressEvent(event);
+  MITCAD_VIEWER_BASE::keyPressEvent(event);
 }
 
 void OcctViewer::keyReleaseEvent(QKeyEvent* event) {
   if (event->key() == Qt::Key_F4 && !event->isAutoRepeat()) {
     m_orbitKey = false;
   }
-  QOpenGLWidget::keyReleaseEvent(event);
+  MITCAD_VIEWER_BASE::keyReleaseEvent(event);
 }
 
 void OcctViewer::contextLazyMoveTo(const occ::handle<AIS_InteractiveContext>& context,
@@ -20728,3 +20827,120 @@ void OcctViewer::handleViewRedraw(const occ::handle<AIS_InteractiveContext>& con
 }
 
 } // namespace mitcad
+
+#ifdef __EMSCRIPTEN__
+namespace mitcad {
+// ---------------------------------------------------------------------------
+// WebAssembly view: OCCT draws with its own WebGL2 (EGL) context on a hidden
+// canvas and each frame is read back into this QWidget (Qt's QOpenGLWidget
+// cannot compose on WebAssembly: WebGL contexts cannot share resources).
+
+void OcctViewer::makeCurrent() {
+  if (m_view.IsNull()) {
+    return;
+  }
+  const occ::handle<OpenGl_Context> gl = glContextOf(m_view);
+  if (!gl.IsNull()) {
+    gl->MakeCurrent();
+  }
+}
+
+void OcctViewer::wasmAttachGl() {
+  if (m_glLostForGood) {
+    return;
+  }
+  try {
+    if (m_wasmWindow.IsNull()) {
+      // Emscripten's EGL creates its WebGL context on Module.canvas; point it
+      // at a private hidden canvas (Qt's own window does not use it).
+      EM_ASM({
+        if (!Module.__occtCanvas) {
+          var c = document.createElement('canvas');
+          c.id = 'occtcanvas';
+          c.width = 1024;
+          c.height = 768;
+          c.style.display = 'none';
+          document.body.appendChild(c);
+          Module.__occtCanvas = c;
+        }
+        Module.canvas = Module.__occtCanvas;
+      });
+      const occ::handle<OpenGl_GraphicDriver> driver =
+          occ::handle<OpenGl_GraphicDriver>::DownCast(m_viewer->Driver());
+      if (!driver.IsNull()) {
+        driver->InitContext();
+      }
+      const qreal ratio = devicePixelRatioF();
+      const int viewWidth = std::max(1, qRound(width() * ratio));
+      const int viewHeight = std::max(1, qRound(height() * ratio));
+      occ::handle<Wasm_Window> window = new Wasm_Window("#occtcanvas", false);
+      window->SetSizeBacking(NCollection_Vec2<int>(viewWidth, viewHeight));
+      m_view->SetWindow(window);
+      m_wasmWindow = window;
+      const occ::handle<OpenGl_Context> attached = glContextOf(m_view);
+      if (!attached.IsNull()) {
+        attached->MakeCurrent();
+        attached->ShaderManager()->SetContext(attached.get());
+      }
+      if (!m_fitMade) {
+        m_view->SetSize(250.0);
+      }
+      if (m_cubeShown) {
+        m_context->Display(m_orientationCube, 0, 0, false);
+      }
+      updateGrid(true);
+    }
+    m_glAttached = true;
+    m_compositionPending = true;
+    m_glAttachedTopLevel = window();
+    m_glTestScreenChanged = false;
+    m_glResetStatusContext = nullptr;
+    m_glResetStatus = nullptr;
+    if (m_glAttachFailed) {
+      m_glAttachFailed = false;
+      qInfo().noquote() << QStringLiteral("3D view: attached to the graphics card again");
+    }
+    emit glInitialized(QStringLiteral("WebGL2"));
+  } catch (const Standard_Failure& failure) {
+    m_glAttachFailed = true;
+    reportGlFailure(QStringLiteral("OCCT failed: %1: %2")
+                        .arg(QString::fromLatin1(failure.ExceptionType()), QString::fromUtf8(failure.what())));
+  } catch (const std::exception& failure) {
+    m_glAttachFailed = true;
+    reportGlFailure(QStringLiteral("failed: %1").arg(QString::fromUtf8(failure.what())));
+  }
+}
+
+void OcctViewer::wasmRenderFrame() {
+  if (m_view.IsNull() || m_wasmWindow.IsNull()) {
+    return;
+  }
+  const occ::handle<OpenGl_Context> gl = glContextOf(m_view);
+  if (!gl.IsNull()) {
+    gl->MakeCurrent();
+  }
+  const qreal ratio = devicePixelRatioF();
+  const int w = std::max(1, qRound(width() * ratio));
+  const int h = std::max(1, qRound(height() * ratio));
+  Image_PixMap pix;
+  if (!m_view->ToPixMap(pix, w, h, Graphic3d_BT_RGBA, Standard_True)) {
+    return;
+  }
+  QImage img(w, h, QImage::Format_RGBA8888);
+  for (int y = 0; y < h; ++y) {
+    std::memcpy(img.scanLine(y), pix.Row(y), static_cast<std::size_t>(w) * 4);
+  }
+  img.setDevicePixelRatio(ratio);
+  m_wasmFrame = img;
+}
+
+void OcctViewer::paintEvent(QPaintEvent*) {
+  paintGL();
+}
+
+void OcctViewer::resizeEvent(QResizeEvent* event) {
+  QWidget::resizeEvent(event);
+  resizeGL(event->size().width(), event->size().height());
+}
+} // namespace mitcad
+#endif

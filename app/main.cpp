@@ -2,6 +2,10 @@
 #include <cstdio>
 #include <cstring>
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
 #include <QApplication>
 #include <QStyleFactory>
 #include <QCommandLineParser>
@@ -91,6 +95,9 @@
 #include "platform/MacChrome.hpp"
 #include "platform/MacTestApplication.hpp"
 #include "platform/PresentDiagnostics.hpp"
+#ifdef __EMSCRIPTEN__
+#include "platform/WasmFileBridge.hpp"
+#endif
 #include "platform/WindowsFullScreen.hpp"
 #include "platform/WindowsTheme.hpp"
 #include "print/MaterialProperties.hpp"
@@ -166,6 +173,29 @@ void useStoredSettings() {
 // The application, or its import worker; main ends the process with what
 // this returns (framework/ProcessEnd.hpp).
 int runApplication(int argc, char* argv[]) {
+#ifdef __EMSCRIPTEN__
+  // Keep Qt's hidden keyboard input focused inside its shadow root: a click
+  // on a non-focusable Qt-rendered area (the viewport, a label) otherwise
+  // blurs it to <body>, and key events (shortcuts, tool keys, Esc, Enter) no
+  // longer reach Qt.
+  mitcad::wasmfiles::install();
+  EM_ASM({
+    (function() {
+      if (window.__mitcadFocusKeep) return;
+      window.__mitcadFocusKeep = true;
+      var refocus = function() {
+        var host = document.querySelector('#qt-shadow-container');
+        if (!host || !host.shadowRoot) return;
+        var input = host.shadowRoot.querySelector('.qt-window-input-element');
+        if (input && host.shadowRoot.activeElement !== input) {
+          input.focus({preventScroll: true});
+        }
+      };
+      document.addEventListener('mousedown', function() { setTimeout(refocus, 0); }, true);
+      document.addEventListener('mouseup', function() { setTimeout(refocus, 0); }, true);
+    })();
+  });
+#endif
 #ifdef MITCAD_3DXWARE_PREVIEW
   const QDir previewData(QDir::home().filePath(QStringLiteral("Library/Application Support/") +
                                              mitcad::storedApplicationName()));
@@ -251,10 +281,14 @@ int runApplication(int argc, char* argv[]) {
   // destroys its QOpenGLWidget context during that move, invalidating the
   // OCCT shader/mesh resources retained by the same document viewer.
   // Global sharing keeps that exact context alive across reparenting.
+#ifndef __EMSCRIPTEN__
   QCoreApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
   // The global share context and every viewport/compositor must use the
   // same existing platform format, selected before QApplication creates it.
+  // In the WebAssembly build Qt's window draws through its own WebGL context,
+  // which asks for no desktop OpenGL version or profile.
   QSurfaceFormat::setDefaultFormat(mitcad::viewportSurfaceFormat());
+#endif
 
   useStoredSettings();
   {
@@ -1349,5 +1383,19 @@ int main(int argc, char* argv[]) {
   // started); a face of a cancelled display meshing that never ended, or
   // an import call the watchdog gave up, must not see the static
   // destructors (mitcad#936).
+#ifdef __EMSCRIPTEN__
+  try {
+    return mitcad::endProcess(runApplication(argc, argv));
+  } catch (const std::exception& e) {
+    std::fprintf(stderr, "MitCad: uncaught exception: %s\n", e.what());
+    std::fflush(stderr);
+    return 1;
+  } catch (...) {
+    std::fprintf(stderr, "MitCad: uncaught exception\n");
+    std::fflush(stderr);
+    return 1;
+  }
+#else
   return mitcad::endProcess(runApplication(argc, argv));
+#endif
 }

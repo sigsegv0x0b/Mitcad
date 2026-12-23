@@ -10,6 +10,7 @@
 
 class QRegularExpression;
 class QOpenGLWidget;
+class QWidget;
 class QPointF;
 class QJsonObject;
 class QRect;
@@ -276,6 +277,9 @@ inline bool trackContextMenu(const QString&, const std::function<void()>&, QStri
 inline bool contextMenu(const QString&, const QString&, QString&,
                         const std::function<void()>& = {}) { return false; }
 inline bool pinch(QOpenGLWidget*, const QPointF&, double, QString&) { return false; }
+#ifdef __EMSCRIPTEN__
+inline bool pinch(QWidget*, const QPointF&, double, QString&) { return false; }
+#endif
 inline bool buttonExists(const QRegularExpression&) { return false; }
 inline bool clickButton(const QRegularExpression&, QString&) { return false; }
 inline bool dialogExists(const QRegularExpression&) { return false; }
@@ -327,6 +331,9 @@ inline bool focused(const QString&) { return false; }
 inline bool pointerClick(const QString&, QString&) { return false; }
 inline bool pointerClick(const QString&, QString&, double, double) { return false; }
 inline bool pointerClickViewport(QOpenGLWidget*, const QPointF&, QString&) { return false; }
+#ifdef __EMSCRIPTEN__
+inline bool pointerClickViewport(QWidget*, const QPointF&, QString&) { return false; }
+#endif
 inline bool pointerDoubleClick(const QString&, QString&) { return false; }
 inline bool pointerChoice(const QString&, const QString&, const QStringList&, QString&) { return false; }
 inline bool pointerButton(const QRegularExpression&, QString&) { return false; }
